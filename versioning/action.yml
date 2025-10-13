@@ -1,0 +1,40 @@
+name: 'Version Testing '
+description: 'Version test with personal access token'
+
+inputs:
+  DRY_RUN: 
+    default: 'false'
+    description: Whether to run in dry run mode or not
+    required: false
+
+outputs: 
+    version: 
+      description: 'Do something when a new release published'
+      value: ${{ steps.version-output.outputs.VERSION }}
+
+
+runs:
+  using: "composite" 
+  steps:
+    - name: checkout
+      uses: actions/checkout@v4
+
+    - name: semantic 
+      uses: cycjimmy/semantic-release-action@v4
+      id: semantic 
+      with:
+        dry_run: ${{ inputs.DRY_RUN }}
+        extra_plugins: |
+                @semantic-release/changelog@6.0.0
+                @semantic-release/git
+      env: 
+        GITHUB_TOKEN: ${{ github.token }} 
+        GH_TOKEN: ${{ github.token }}
+    - name: version-output
+      id: version-output 
+      run: |-    
+        VERSION="$(git describe --tags 2>/dev/null || git rev-parse HEAD)"
+        echo "VERSION=${VERSION}"
+        echo "VERSION=${VERSION}" >> $GITHUB_OUTPUT
+      shell: bash
+             

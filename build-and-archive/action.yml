@@ -1,0 +1,71 @@
+name: 'build and archive'
+description: 'using credentials to push to storage'
+inputs:  
+  REGION:
+    description: 'name of region'
+    required: true
+  AWS_ACCESS_KEY_ID:
+    description: 'AWS access key ID for AWS SDK credentials'
+    required: true
+  AWS_SECRET_ACCESS_KEY:
+    description: 'AWS secret access key for AWS SDK credentials'
+    required: true
+  BUILD_TYPE:
+    description: 'Type of build - (zip, python)'
+    required: true
+    default: python
+  S3_ARTIFACT_BUCKET:
+    description: 'artifact bucket'
+    required: true
+  GITHUB_REPOSITORY:
+    descripion: 'repository'
+    required: true 
+ 
+
+runs:
+  using: "composite" 
+  steps:
+    - name: checkout
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+        fetch-tags: true
+
+    - name: aws-setup
+      uses: aws-actions/configure-aws-credentials@v4
+      with:
+        AWS-REGION: ${{ inputs.REGION }}
+        AWS-ACCESS-KEY-ID: ${{ inputs.AWS_ACCESS_KEY_ID }}
+        AWS-SECRET-ACCESS-KEY: ${{ inputs.AWS_SECRET_ACCESS_KEY }}
+# when using this step if you are not setting your build type to python change it to zip
+    - name: dependency installation
+      if: inputs.BUILD_TYPE == 'python'
+      run: |- 
+        python3 setup.py sdist
+      shell: bash
+
+    - name: resolve-tag
+      id: resolve-tag  
+      run: |-
+            REPO_NAME="${REPO_NAME##*/}"
+            echo "REPO_NAME=${REPO_NAME}" >> $GITHUB_OUTPUT
+      env:
+        REPO_NAME: ${{ inputs.GITHUB_REPOSITORY }}
+      shell: bash
+
+    - name: version-output
+      id: version-output    
+      run: |-
+            VERSION="$(git describe --tags 2>/dev/null || git rev-parse HEAD)"
+            echo "VERSION=${VERSION}" >> $GITHUB_OUTPUT
+      shell: bash
+
+    - name: artifact-zip
+      run: |-
+        zip -r "${{ steps.resolve-tag.outputs.REPO_NAME }}.zip" --exclude .git/ ./
+      shell: bash
+
+    - name: artifact-upload
+      run: |-
+        aws s3 cp "${{ steps.resolve-tag.outputs.REPO_NAME }}.zip" "s3://${{ inputs.S3_ARTIFACT_BUCKET }}/${{ steps.resolve-tag.outputs.REPO_NAME }}/${{ steps.version-output.outputs.VERSION }}/${{ steps.resolve-tag.outputs.REPO_NAME.zip }}";
+      shell: bash 
