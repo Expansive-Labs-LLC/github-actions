@@ -1,0 +1,117 @@
+name: 'deploy'
+description: 'deployment'
+inputs:    
+  ACCOUNT:
+    description: 'account number'
+    required: true
+  AWS_ACCESS_KEY_ID:
+    description: 'Key ID'
+    required: true
+  AWS_SECRET_ACCESS_KEY:
+    description: 'AWS secret access key for AWS SDK credentials'
+    required: true
+  REGION:
+    description: 'Region'
+    required: true
+  REGISTRY_NAME:
+    description: 'registry name i.e. this may be the repository name'
+    required: true
+  ROLE_TO_ASSUME:
+    description: 'user role'
+    required: true
+  SHARED_ACCOUNT: 
+    description: 'shared account number'
+    required: true 
+  VERSION_PARAMETER_STORE_NAME:
+    description: 'name of the parameter store object in which to store the version'
+    required: true
+  VERSION_PARAMETER_STORE_NAME_MIGRATION:
+    default: 'False'
+    description: 'name of the parameter store object in which to store the version for schema migrations, not required'
+    required: false
+  VERSION:
+    desscription: 'name of the version'
+    required: true
+
+
+runs:
+  using: "composite"
+  steps:
+    - name: git-checkout
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+        fetch-tags: true
+
+    - name: aws-setup
+      uses: aws-actions/configure-aws-credentials@v4
+      with:
+        AWS-REGION: ${{ inputs.REGION }}
+        AWS-ACCESS-KEY-ID: ${{ inputs.AWS_ACCESS_KEY_ID }}
+        AWS-SECRET-ACCESS-KEY: ${{ inputs.AWS_SECRET_ACCESS_KEY }}
+        ROLE-TO-ASSUME: ${{ inputs.ROLE_TO_ASSUME }}
+        ROLE-SKIP-SESSION-TAGGING: true
+            
+    - name: resolve-tag
+      run: |-
+        REPO_NAME="${GITHUB_REPOSITORY##*/}"
+        REPO_NAME_UNDERSCORE="${REPO_NAME//-/_}"
+      shell: bash  
+
+    - name: tag-output
+      id: tag-output  
+      run: |-   
+        TAG="${SHARED_ACCOUNT}.dkr.ecr.${REGION}.amazonaws.com/${REGISTRY_NAME}:${VERSION}" 
+        echo "TAG=${TAG}" >> $GITHUB_OUTPUT      
+      env:
+        VERSION: ${{inputs.VERSION}}
+        REGION: ${{inputs.REGION}}
+        REGISTRY_NAME: ${{inputs.REGISTRY_NAME}}
+        SHARED_ACCOUNT: ${{inputs.SHARED_ACCOUNT}}
+      shell: bash
+
+    - name: call-step-function
+      run: |-
+        if [[ "${VERSION_PARAMETER_STORE_NAME_MIGRATION}" != 'False' ]]
+        then
+          MIGRATION=",\"migrations\":[{\"migration\":\"${VERSION_PARAMETER_STORE_NAME_MIGRATION}\",\"image\":\"${TAG}\"}]"
+        else
+          MIGRATION=''
+        fi
+        INPUT="$(printf '{"parameter":"%s","version":"%s"%s}' "${VERSION_PARAMETER_STORE_NAME}" "${VERSION}" "${MIGRATION}")"
+        echo "INPUT=${INPUT}"
+        echo "INPUT=${INPUT}" >> $GITHUB_OUTPUT
+        aws stepfunctions start-execution \
+        --name "github-${REGISTRY_NAME//_/-}-${VERSION//./-}-${{ github.run_id }}-${{ github.run_attempt }}" \
+        --state-machine-arn "arn:aws:states:${REGION}:${ACCOUNT}:stateMachine:app-deploy" \
+        --input "${INPUT}"
+      env:
+        TAG: ${{ steps.tag-output.outputs.TAG }}
+        VERSION: ${{inputs.VERSION}}
+        REGION: ${{inputs.REGION}}
+        REGISTRY_NAME: ${{inputs.REGISTRY_NAME}}
+        ACCOUNT: ${{inputs.ACCOUNT}}
+        VERSION_PARAMETER_STORE_NAME: ${{inputs.VERSION_PARAMETER_STORE_NAME}}
+        VERSION_PARAMETER_STORE_NAME_MIGRATION: ${{inputs.VERSION_PARAMETER_STORE_NAME_MIGRATION}}
+      shell: bash
+        
+    - name: check-deploy-status
+      run: |-
+        while [[ $(aws stepfunctions describe-execution --execution-arn "arn:aws:states:${REGION}:${ACCOUNT}:execution:app-deploy:github-${REGISTRY_NAME//_/-}-${VERSION//./-}-${{ github.run_id }}-${{ github.run_attempt }}" --query status) == '"RUNNING"' ]]
+        do
+          echo "Deployment Execution In Progress"
+          sleep 30
+        done
+        aws stepfunctions describe-execution --execution-arn  "arn:aws:states:${REGION}:${ACCOUNT}:execution:app-deploy:github-${REGISTRY_NAME//_/-}-${VERSION//./-}-${{ github.run_id }}-${{ github.run_attempt }}"
+        if [[ $(aws stepfunctions describe-execution --execution-arn  "arn:aws:states:${REGION}:${ACCOUNT}:execution:app-deploy:github-${REGISTRY_NAME//_/-}-${VERSION//./-}-${{ github.run_id }}-${{ github.run_attempt }}" --query status) == '"FAILED"' ]]
+        then
+          echo "Deployment Failed"
+          exit 1
+        fi
+        echo "Deployment Succeeded"  
+      env:
+        REGION: ${{inputs.REGION}} 
+        ACCOUNT: ${{inputs.ACCOUNT}}
+        REGISTRY_NAME: ${{inputs.REGISTRY_NAME}}
+        VERSION: ${{inputs.VERSION}}
+      shell: bash    
