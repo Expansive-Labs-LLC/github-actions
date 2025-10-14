@@ -14,11 +14,15 @@ inputs:
     description: 'Type of build - (zip, python)'
     required: true
     default: python
+  BUILD_COMMAND:
+    description: 'Command to run to build the package'
+    required: false
+    default: 'python3 setup.py sdist'
   S3_ARTIFACT_BUCKET:
     description: 'artifact bucket'
     required: true
   GITHUB_REPOSITORY:
-    descripion: 'repository'
+    description: 'repository'
     required: true 
  
 
@@ -39,9 +43,9 @@ runs:
         AWS-SECRET-ACCESS-KEY: ${{ inputs.AWS_SECRET_ACCESS_KEY }}
 # when using this step if you are not setting your build type to python change it to zip
     - name: dependency installation
-      if: inputs.BUILD_TYPE == 'python'
+      if: inputs.BUILD_TYPE != 'zip'
       run: |- 
-        python3 setup.py sdist
+        ${{ inputs.BUILD_COMMAND }}
       shell: bash
 
     - name: resolve-tag
@@ -62,7 +66,8 @@ runs:
 
     - name: artifact-zip
       run: |-
-        zip -r "${{ steps.resolve-tag.outputs.REPO_NAME }}.zip" --exclude .git/ ./
+        ls -lah 
+        zip -r "${{ steps.resolve-tag.outputs.REPO_NAME }}.zip" ./* --exclude .git/*
       shell: bash
 
     - name: artifact-upload
